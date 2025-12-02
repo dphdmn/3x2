@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>3×2 Sliding Puzzle — Tree + Directional Layouts (Updated)</title>
+<style>
+  *{box-sizing:border-box}
+  :root{
+    --bg-0:#0f172a;--bg-1:#1e293b;--muted:#94a3b8;--accent-1:#38bdf8;--accent-2:#3b82f6;--glass:rgba(255,255,255,0.06);
+  }
+  html,body{height:100%}
+  body{
+    margin:0;padding:20px;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Arial;color:#e6eef8;
+    background:linear-gradient(135deg,var(--bg-0) 0%,var(--bg-1) 100%);
+  }
+  .container{max-width:1400px;margin:0 auto}
+  header{text-align:center;margin-bottom:18px}
+  h1{font-size:1.9rem;margin:.2rem 0;background:linear-gradient(90deg,var(--accent-1),var(--accent-2));-webkit-background-clip:text;color:transparent}
+  .subtitle{color:var(--muted);max-width:900px;margin:0 auto;font-size:0.95rem}
+  .content{display:flex;gap:20px;flex-wrap:wrap}
+  .left-panel{flex:1;min-width:320px}
+  .right-panel{flex:2;min-width:440px;height:830px;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:14px;border:1px solid rgba(255,255,255,0.04);position:relative;overflow:hidden}
+  .controls,.puzzle-section{background:var(--glass);padding:14px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);backdrop-filter:blur(6px);margin-bottom:14px}
+  .section-title{color:var(--accent-1);font-size:1.02rem;margin:0 0 10px;text-align:center}
+  .puzzle-board{display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:84px;gap:10px;justify-items:center;align-items:center}
+  .puzzle-tile{width:84px;height:84px;display:flex;align-items:center;justify-content:center;font-size:1.7rem;font-weight:800;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,0.45);cursor:pointer;user-select:none;transition:transform .12s ease,box-shadow .12s ease}
+  .puzzle-tile.empty{background:rgba(255,255,255,0.06);box-shadow:inset 0 6px 12px rgba(0,0,0,0.35);cursor:default}
+  .puzzle-tile.movable:hover{transform:translateY(-6px) scale(1.03);box-shadow:0 14px 30px rgba(0,0,0,0.6)}
+  .move-counter{color:var(--accent-1);text-align:center;margin-top:10px;font-weight:700}
+  .puzzle-controls{display:flex;gap:8px;justify-content:center;margin-top:12px}
+  button{padding:9px 12px;border-radius:8px;border:none;background:linear-gradient(90deg,var(--accent-2),#1d4ed8);color:white;font-weight:700;cursor:pointer}
+  button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.06)}
+  label{display:block;color:var(--muted);margin-bottom:8px;font-weight:700}
+  .graph-container{width:100%;height:100%}
+  .node-info{position:absolute;right:14px;top:14px;background:rgba(0,0,0,0.6);padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);color:#f8fafc;font-size:0.9rem;display:none;max-width:260px}
+  .state-details p{color:var(--muted);line-height:1.4}
+  footer{text-align:center;color:var(--muted);margin-top:18px;font-size:0.88rem}
+  .graph-tooltip{position:absolute;background:rgba(0,0,0,0.82);color:#fff;padding:8px 10px;border-radius:6px;font-size:12px;pointer-events:none;z-index:10000;opacity:0;transition:opacity .12s}
+  .controls-row{display:flex;gap:10px;align-items:center}
+  .small{font-size:0.86rem;color:var(--muted)}
+  @media(max-width:980px){.content{flex-direction:column}.right-panel{min-width:100%;height:600px}}
+  @media(max-width:520px){.puzzle-board{grid-auto-rows:64px}.puzzle-tile{width:64px;height:64px;font-size:1.2rem}}
+</style>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Interactive 3×2 Sliding Puzzle</h1>
+    <p class="subtitle">Tree layout and directional layout. Use arrow keys / WASD or click tiles. Nodes show arrows for moves that reduce distance.</p>
+  </header>
+
+  <div class="content">
+    <div class="left-panel">
+      <div class="puzzle-section">
+        <h2 class="section-title">Interactive Puzzle</h2>
+        <div style="display:flex;flex-direction:column;align-items:center;">
+          <div id="puzzleBoard" class="puzzle-board" aria-label="3x2 puzzle board"></div>
+          <div id="moveCounter" class="move-counter">Moves: 0</div>
+          <div class="puzzle-controls">
+            <button id="resetPuzzle">Reset to Solved</button>
+            <button id="randomState" class="ghost">Random State</button>
+          </div>
+        </div>
+      </div>
+
+  <div class="controls">
+    <h2 class="section-title">Graph Controls</h2>
+    <div style="margin-bottom:10px">
+      <label for="layout">Graph Layout</label>
+      <select id="layout">
+        <option value="tree">Tree (by distance)</option>
+        <option value="directional">(broken) Directional (cardinal neighbors)</option>
+      </select>
+    </div>
+
+    <div style="margin-bottom:10px">
+      <label for="nodeSize">Node Size: <span id="nodeSizeValue">6</span></label>
+      <input id="nodeSize" type="range" min="3" max="14" step="1" value="6">
+    </div>
+
+    <div class="controls-row" style="margin-bottom:8px">
+      <button id="resetView" class="ghost">Reset View</button>
+      <button id="showSolved">Find Solved State</button>
+      <label class="small" style="margin-left:8px"><input type="checkbox" id="autoZoom" checked> Auto-zoom on move</label>
+    </div>
+  </div>
+
+  <div class="puzzle-section">
+    <h2 class="section-title">State Information</h2>
+    <div id="stateDetails" class="state-details"><p>Click a node or move a tile to see details here.</p></div>
+  </div>
+</div>
+
+<div class="right-panel">
+  <div id="graphContainer" class="graph-container"></div>
+  <div id="nodeInfo" class="node-info"><strong>Selected Node:</strong><br><span id="nodeState">[1,2,3,4,5,0]</span><br><span id="nodeDistance">Distance: 0</span></div>
+</div>
+
+  </div>
+
+  <footer>3×2 Sliding Puzzle State Space</footer>
+</div>
+
+<script>
+(() => {
+  const SOLVED_KEY = '1,2,3,4,5,0';
+  let allStates = new Map();
+  let graphData = { nodes: [], links: [] };
+  let currentState = [1,2,3,4,5,0];
+  let currentStateKey = SOLVED_KEY;
+  let moveCount = 0;
+  let graph = null;
+  let width = 800, height = 600;
+
+  const stateToKey = s => s.join(',');
+  const EMPTY_MOVES = [ [1,3], [0,2,4], [1,5], [0,4], [1,3,5], [2,4] ];
+
+  function generateAllStates() {
+    const solved = [1,2,3,4,5,0];
+    const map = new Map();
+    const q = [solved.slice()];
+    map.set(stateToKey(solved), { state: solved.slice(), distance: 0, parent: null, move: null });
+    while (q.length) {
+      const st = q.shift();
+      const key = stateToKey(st);
+      const data = map.get(key);
+      const empty = st.indexOf(0);
+      for (const t of EMPTY_MOVES[empty]) {
+        const ns = st.slice(); ns[empty] = st[t]; ns[t] = 0;
+        const nk = stateToKey(ns);
+        if (!map.has(nk)) {
+          map.set(nk, { state: ns.slice(), distance: data.distance + 1, parent: key, move: getMoveDirection(empty, t) });
+          q.push(ns.slice());
+        }
+      }
+    }
+    return map;
+  }
+
+  function getMoveDirection(emptyPos, targetPos) {
+    if (targetPos === emptyPos - 1) return '→';
+    if (targetPos === emptyPos + 1) return '←';
+    if (targetPos === emptyPos - 3) return '↓';
+    if (targetPos === emptyPos + 3) return '↑';
+    return '';
+  }
+
+  function prepareGraphData(states) {
+    const nodes = [];
+    const links = [];
+    for (const [key, val] of states.entries()) nodes.push({ id: key, state: val.state.slice(), distance: val.distance, label: '['+val.state.join(',')+']', isSolved: key === SOLVED_KEY });
+    const exists = new Set(states.keys());
+    for (const node of nodes) {
+      const empty = node.state.indexOf(0);
+      for (const t of EMPTY_MOVES[empty]) {
+        const target = node.state.slice(); target[empty] = node.state[t]; target[t] = 0;
+        const targetKey = target.join(',');
+        if (exists.has(targetKey) && node.id < targetKey) links.push({ source: node.id, target: targetKey });
+      }
+    }
+    return { nodes, links };
+  }
+
+  // Tree layout (by BFS distance)
+  function applyTreeLayout(nodes) {
+    const maxD = Math.max(...nodes.map(n => n.distance));
+    const byD = Array.from({length: maxD+1}, () => []);
+    nodes.forEach(n => byD[n.distance].push(n));
+    const hSpacing = width / (maxD + 2);
+    const vGap = Math.max(24, height / 20);
+    nodes.forEach(n => {
+      n.x = hSpacing * (n.distance + 1);
+      const group = byD[n.distance];
+      const idx = group.findIndex(g=>g.id===n.id);
+      const total = group.length;
+      const totalHeight = (total - 1) * vGap;
+      const startY = (height - totalHeight)/2;
+      n.y = startY + idx * vGap;
+    });
+  }
+
+  // Directional layout - place nodes stepwise using cardinal offsets from a BFS starting at solved
+  function applyDirectionalLayout(nodes) {
+    // mapping for move direction to vector (we will use opposite sign because move arrow is direction of tile moving into the blank)
+    const step = Math.min(width, height) * 0.14; // base step
+    const dirVec = { '↓':[0,-1], '↑':[0,1], '→':[-1,0], '←':[1,0] };
+
+    // build adjacency: for each node id, compute neighbors with move arrow (from node: empty -> target)
+    const nodeMap = new Map(nodes.map(n=>[n.id,n]));
+    const adj = new Map();
+    nodes.forEach(n=>{
+      const empty = n.state.indexOf(0);
+      const list = [];
+      for (const t of EMPTY_MOVES[empty]) {
+        const neigh = n.state.slice(); neigh[empty]=n.state[t]; neigh[t]=0;
+        const nk = neigh.join(',');
+        if (nodeMap.has(nk)) list.push({ id: nk, move: getMoveDirection(empty,t) });
+      }
+      adj.set(n.id, list);
+    });
+
+    // initialize positions map
+    const pos = new Map();
+    // place solved at center
+    const centerX = width/2, centerY = height/2;
+    pos.set(SOLVED_KEY, { x: centerX, y: centerY });
+    // BFS expand relative positions; if conflict, we keep first assigned
+    const q = [SOLVED_KEY];
+    const visited = new Set([SOLVED_KEY]);
+    while (q.length) {
+      const id = q.shift();
+      const base = pos.get(id);
+      const neighbors = adj.get(id) || [];
+      for (const nb of neighbors) {
+        if (!pos.has(nb.id)) {
+          // place neighbor offset by vector for move (tile moved direction)
+          const vec = dirVec[nb.move] || [0,0];
+          // to encourage layers, offset by distance factor (use neighbor distance)
+          const nd = nodeMap.get(nb.id).distance;
+          const offsetScale = 1 + Math.min(3, nd / 3);
+          const nx = base.x + vec[0] * step * offsetScale;
+          const ny = base.y + vec[1] * step * offsetScale;
+          pos.set(nb.id, { x: clamp(nx, 20, width-20), y: clamp(ny, 20, height-20) });
+          if (!visited.has(nb.id)) { visited.add(nb.id); q.push(nb.id); }
+        }
+      }
+    }
+
+    // fallback: ensure every node has a position (some unreachable from BFS order due to early assignment)
+    nodes.forEach(n=>{
+      if (!pos.has(n.id)) {
+        // place by distance column with random jitter
+        n.x = Math.min(width-20, Math.max(20, (n.distance+1) * (width / (Math.max(1, Math.max(...nodes.map(x=>x.distance))+2))) ));
+        n.y = Math.random() * (height-60) + 30;
+      } else {
+        const p = pos.get(n.id);
+        n.x = p.x; n.y = p.y;
+      }
+    });
+  }
+
+	function renderPuzzleBoard(state) {
+	  const container = document.getElementById('puzzleBoard');
+	  container.innerHTML = '';
+	  const empty = state.indexOf(0);
+	  const movable = EMPTY_MOVES[empty];
+
+	const colors = {
+	  1: 'rgba(220, 100, 100, 0.8)',   // Salmon red
+	  4: 'rgba(220, 100, 100, 0.8)',   // Salmon red
+	  2: 'rgba(200, 170, 80, 0.8)',    // Amber
+	  3: 'rgba(200, 170, 80, 0.8)',    // Amber
+	  5: 'rgba(80, 150, 190, 0.8)'     // Cerulean
+	};
+	  for (let i = 0; i < 6; i++) {
+		const tile = document.createElement('div');
+		const val = state[i];
+		const isEmpty = val === 0;
+		const isMovable = movable.includes(i) && !isEmpty;
+
+		tile.className = 'puzzle-tile' + (isEmpty ? ' empty' : '') + (isMovable ? ' movable' : '');
+		tile.textContent = isEmpty ? ' ' : val;
+		tile.dataset.pos = i;
+		tile.dataset.val = val;
+
+		// Apply soft background color
+		if (colors[val]) {
+		  tile.style.backgroundColor = colors[val];
+		}
+
+		if (isMovable) tile.addEventListener('click', () => makeMove(i, empty));
+		container.appendChild(tile);
+	  }
+	}
+
+  function makeMove(fromPos, toPos) {
+    const newState = currentState.slice();
+    newState[toPos] = newState[fromPos];
+    newState[fromPos] = 0;
+    currentState = newState.slice();
+    currentStateKey = stateToKey(currentState);
+    moveCount += 1;
+    document.getElementById('moveCounter').textContent = `Moves: ${moveCount}`;
+    renderPuzzleBoard(currentState);
+    updateStateInfo();
+    const autoZoom = document.getElementById('autoZoom').checked;
+    if (graph && autoZoom) centerOnCurrentNode();
+    else if (graph) highlightCurrentNode();
+  }
+
+  function updateStateInfo() {
+    const d = allStates.get(currentStateKey);
+    const container = document.getElementById('stateDetails');
+    if (!d) { container.innerHTML = '<p class="muted">State details unavailable.</p>'; return; }
+    const lines = [];
+    lines.push(`<p><strong>Current State:</strong> [${d.state.join(', ')}]</p>`);
+    lines.push(`<p><strong>Distance from solved:</strong> ${d.distance} move${d.distance===1? '':'s'}</p>`);
+    lines.push(`<p><strong>Empty tile position:</strong> ${d.state.indexOf(0) + 1} (1-based)</p>`);
+    if (d.parent) {
+      const pState = allStates.get(d.parent).state;
+      lines.push(`<p><strong>Parent:</strong> [${pState.join(', ')}]</p>`);
+      lines.push(`<p><strong>Move from parent:</strong> ${d.move}</p>`);
+    }
+    lines.push(`<p><strong>Total moves made:</strong> ${moveCount}</p>`);
+    if (currentStateKey === SOLVED_KEY) lines.push(`<p style="color:#10b981;font-weight:700">✓ This is the solved state!</p>`);
+    container.innerHTML = lines.join('\n');
+  }
+
+  function updateNodeInfo(node) {
+    const el = document.getElementById('nodeInfo');
+    if (!node) { el.style.display='none'; return; }
+    document.getElementById('nodeState').textContent = `[${node.state.join(',')}]`;
+    const cur = allStates.get(node.id);
+    const empty = node.state.indexOf(0);
+    const suggestions = [];
+    for (const t of EMPTY_MOVES[empty]) {
+      const neigh = node.state.slice(); neigh[empty] = node.state[t]; neigh[t] = 0; const nk = neigh.join(',');
+      const nd = allStates.get(nk);
+      if (nd && nd.distance === cur.distance - 1) suggestions.push(getMoveDirection(empty, t));
+    }
+    const suggestionText = suggestions.length ? suggestions.join(' ') : '—';
+    document.getElementById('nodeDistance').textContent = `Distance: ${node.distance} Move: ${suggestionText}`;
+    el.style.display = 'block';
+  }
+
+  function createGraph(containerId, data) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = '';
+    width = container.clientWidth || 800; height = container.clientHeight || 600;
+    const svg = d3.select(container).append('svg').attr('width',width).attr('height',height).attr('viewBox',[0,0,width,height]);
+    const g = svg.append('g');
+    const zoom = d3.zoom().scaleExtent([0.2,6]).on('zoom', (event)=> g.attr('transform', event.transform));
+    svg.call(zoom);
+
+    // choose layout
+    const layoutType = document.getElementById('layout').value;
+    if (layoutType === 'tree') {
+      applyTreeLayout(data.nodes);
+    } else {
+      applyDirectionalLayout(data.nodes);
+    }
+
+    // colors up to distance 21
+    const colors = ['#0ea5e9','#06b6d4','#14b8a6','#22c55e','#84cc16','#facc15','#f97316','#ef4444','#f43f5e','#fb7185','#f59e0b','#ef9a9a','#f48fb1','#ce93d8','#9fa8da','#90caf9','#80deea','#a5d6a7','#ffe082','#ffcc80','#ffab91','#d7ccc8'];
+
+    // links
+    const link = g.append('g').attr('class','links').selectAll('line').data(data.links).enter().append('line')
+      .attr('stroke','#38bdf8').attr('stroke-opacity',0.14).attr('stroke-width',0.9);
+
+    // nodes as groups so we can place arrows/text inside
+    const nodeSize = parseInt(document.getElementById('nodeSize').value,10) || 6;
+    const nodeGroup = g.append('g').attr('class','nodes').selectAll('g').data(data.nodes).enter().append('g')
+      .style('cursor','pointer')
+      .on('click', (event,d) => {
+        currentState = d.state.slice(); currentStateKey = d.id; moveCount = 0;
+        renderPuzzleBoard(currentState); document.getElementById('moveCounter').textContent = `Moves: ${moveCount}`;
+        updateStateInfo();
+        highlightCurrentNode();
+        updateNodeInfo(d);
+        const autoZoom = document.getElementById('autoZoom').checked;
+        if (autoZoom) centerOnCurrentNode();
+        event.stopPropagation();
+      })
+      .on('mouseover', function(event,d) { d3.select(this).select('circle').attr('stroke','#ffffff').attr('stroke-width',2); showTooltip(event,d); })
+      .on('mouseout', function(event,d) { if (d.id !== currentStateKey) d3.select(this).select('circle').attr('stroke', d.isSolved ? '#ffffff':'none').attr('stroke-width', d.isSolved?2:0); hideTooltip(); });
+
+    // draw circle and arrow indicators & label
+    nodeGroup.append('circle')
+      .attr('r', d => d.isSolved ? nodeSize + 4 : nodeSize)
+      .attr('fill', d => colors[d.distance] || '#6b7280')
+      .attr('stroke', d => d.isSolved ? '#ffffff' : 'none')
+      .attr('stroke-width', d => d.isSolved ? 2 : 0);
+
+    // small arrow text inside (suggestions for moves that reduce distance)
+    nodeGroup.append('text')
+      .attr('class','node-arrow')
+      .attr('text-anchor','middle')
+      .attr('y', 4)
+      .attr('font-size', Math.max(8, nodeSize*1.1))
+      .attr('fill','#021124')
+      .style('font-weight','700')
+      .text(d => {
+        // compute suggestion arrows
+        const cur = allStates.get(d.id);
+        if (!cur) return '';
+        const empty = d.state.indexOf(0);
+        const suggestions = [];
+        for (const t of EMPTY_MOVES[empty]) {
+          const neigh = d.state.slice(); neigh[empty]=d.state[t]; neigh[t]=0; const nk = neigh.join(',');
+          const nd = allStates.get(nk);
+          if (nd && nd.distance === cur.distance - 1) suggestions.push(getMoveDirection(empty, t));
+        }
+        return suggestions.slice(0,2).join(''); // up to 2 arrows inside node
+      });
+
+    // small label (distance) below circle
+    nodeGroup.append('text')
+      .attr('class','node-label')
+      .attr('text-anchor','middle')
+      .attr('y', d => (d.isSolved ? (nodeSize+8) : (nodeSize+6)) + 12 )
+      .attr('font-size', Math.max(8, nodeSize*0.8))
+      .attr('fill','#dbeafe')
+      .text(d => d.distance);
+
+    // set positions
+    nodeGroup.attr('transform', d => `translate(${d.x},${d.y})`);
+    link.attr('x1', d => findNodeById(data.nodes,d.source).x)
+        .attr('y1', d => findNodeById(data.nodes,d.source).y)
+        .attr('x2', d => findNodeById(data.nodes,d.target).x)
+        .attr('y2', d => findNodeById(data.nodes,d.target).y);
+
+    // store node selection for later updates
+    const nodeSelection = nodeGroup;
+    return { node: nodeSelection, link, svg, g, zoom };
+  }
+
+  function clamp(v,a,b){ return Math.max(a,Math.min(b,v)); }
+  function findNodeById(nodes,id){ return nodes.find(n=>n.id===id) || {x: width/2, y: height/2}; }
+
+  function showTooltip(event,d){
+    let tip = d3.select('.graph-tooltip');
+    if (tip.empty()) tip = d3.select('body').append('div').attr('class','graph-tooltip');
+    tip.html(`<strong>State</strong>: [${d.state.join(',')}]<br/><strong>Distance</strong>: ${d.distance}`)
+       .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 28) + 'px').transition().duration(80).style('opacity',1);
+  }
+  function hideTooltip(){ d3.select('.graph-tooltip').transition().duration(80).style('opacity',0); }
+
+  function highlightCurrentNode(){
+    if (!graph || !graph.node) return;
+    graph.node.selectAll('circle').attr('stroke', d => d.isSolved ? '#ffffff':'none').attr('stroke-width', d => d.isSolved?2:0);
+    graph.node.filter(d => d.id === currentStateKey).select('circle').attr('stroke','#ffffff').attr('stroke-width',3);
+  }
+
+  function centerOnCurrentNode(){
+    if (!graph || !graph.svg || !graph.zoom) return;
+    const node = graphData.nodes.find(n => n.id === currentStateKey);
+    if (!node) return updateNodeInfo(null);
+    // ensure highlight
+    highlightCurrentNode();
+    updateNodeInfo(node);
+    const k = 1.6;
+    const tx = width/2 - (node.x || width/2) * k;
+    const ty = height/2 - (node.y || height/2) * k;
+    const t = d3.zoomIdentity.translate(tx,ty).scale(k);
+    graph.svg.transition().duration(200).call(graph.zoom.transform, t);
+  }
+
+  function init(){
+    allStates = generateAllStates();
+    graphData = prepareGraphData(allStates);
+    renderPuzzleBoard(currentState);
+    updateStateInfo();
+    graph = createGraph('graphContainer', graphData);
+    // initial center on solved
+    centerOnCurrentNode();
+
+    document.getElementById('nodeSize').addEventListener('input', function(){
+      document.getElementById('nodeSizeValue').textContent = this.value;
+      if (graph && graph.node) {
+        graph.node.select('circle').attr('r', d => d.isSolved ? (+this.value + 4) : +this.value);
+        graph.node.select('text.node-arrow').attr('font-size', Math.max(8, +this.value * 1.1));
+        graph.node.select('text.node-label').attr('y', d => (d.isSolved ? (+this.value+8) : (+this.value+6)) + 12 );
+      }
+    });
+
+    document.getElementById('layout').addEventListener('change', ()=>{
+      graph = createGraph('graphContainer', graphData);
+      centerOnCurrentNode();
+    });
+
+    document.getElementById('resetView').addEventListener('click', ()=>{
+      if (graph && graph.svg && graph.zoom) graph.svg.transition().duration(600).call(graph.zoom.transform, d3.zoomIdentity);
+    });
+
+    document.getElementById('showSolved').addEventListener('click', ()=>{
+      currentState = SOLVED_KEY.split(',').map(n=>+n); currentStateKey = SOLVED_KEY; moveCount = 0;
+      renderPuzzleBoard(currentState); document.getElementById('moveCounter').textContent = `Moves: ${moveCount}`; updateStateInfo();
+      const autoZoom = document.getElementById('autoZoom').checked;
+      if (autoZoom) centerOnCurrentNode(); else highlightCurrentNode();
+    });
+
+    document.getElementById('resetPuzzle').addEventListener('click', ()=>{
+      currentState = SOLVED_KEY.split(',').map(n=>+n); currentStateKey = SOLVED_KEY; moveCount = 0;
+      renderPuzzleBoard(currentState); document.getElementById('moveCounter').textContent = `Moves: ${moveCount}`; updateStateInfo();
+      const autoZoom = document.getElementById('autoZoom').checked;
+      if (autoZoom) centerOnCurrentNode(); else highlightCurrentNode();
+    });
+
+    document.getElementById('randomState').addEventListener('click', ()=>{
+      const keys = Array.from(allStates.keys()); const rk = keys[Math.floor(Math.random()*keys.length)];
+      currentState = allStates.get(rk).state.slice(); currentStateKey = rk; moveCount = 0;
+      renderPuzzleBoard(currentState); document.getElementById('moveCounter').textContent = `Moves: ${moveCount}`; updateStateInfo();
+      const autoZoom = document.getElementById('autoZoom').checked;
+      if (autoZoom) centerOnCurrentNode(); else highlightCurrentNode();
+    });
+
+    window.addEventListener('resize', ()=>{
+      const container = document.getElementById('graphContainer');
+      if (!container) return;
+      width = container.clientWidth; height = container.clientHeight;
+      graph = createGraph('graphContainer', graphData);
+      centerOnCurrentNode();
+    });
+
+    // Inverted keyboard controls: Up moves blank down, Left moves blank right, etc.
+    document.addEventListener('keydown', (e) => {
+      const empty = currentState.indexOf(0);
+      const key = e.key;
+      let target = null;
+      // inverted mapping:
+      // Up -> move blank down (target = empty + 3)
+      // Down -> move blank up (target = empty - 3)
+      // Left -> move blank right (target = empty + 1)
+      // Right -> move blank left (target = empty - 1)
+      if (key === 'ArrowUp' || key === 'w' || key === 'W') target = empty + 3;
+      if (key === 'ArrowDown' || key === 's' || key === 'S') target = empty - 3;
+      if (key === 'ArrowLeft' || key === 'a' || key === 'A') target = empty + 1;
+      if (key === 'ArrowRight' || key === 'd' || key === 'D') target = empty - 1;
+      if (target !== null && target >=0 && target < 6 && EMPTY_MOVES[empty].includes(target)) {
+        makeMove(target, empty);
+        e.preventDefault();
+      }
+    });
+
+    // click-away to hide node info
+    document.getElementById('graphContainer').addEventListener('click', ()=> updateNodeInfo(null));
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
+</script>
+
+</body>
+</html>
